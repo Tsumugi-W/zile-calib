@@ -24,7 +24,11 @@ def generate_board_image(width=1200, height=1680):
         The generated board image (numpy array).
     """
     board, _ = get_charuco_board()
-    img = board.generateImage((width, height), marginSize=40, borderBits=1)
+    # OpenCV >= 4.7 uses generateImage(), older versions use draw()
+    if hasattr(board, "generateImage"):
+        img = board.generateImage((width, height), marginSize=40, borderBits=1)
+    else:
+        img = board.draw((width, height), marginSize=40, borderBits=1)
     cv2.imwrite(CHARUCO_BOARD_IMAGE_PATH, img)
     print(f"[INFO] ChArUco board saved to: {CHARUCO_BOARD_IMAGE_PATH}")
     return img
@@ -46,9 +50,16 @@ def detect_charuco(image, board=None, aruco_dict=None):
 
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
 
-    detector_params = cv2.aruco.DetectorParameters()
-    detector = cv2.aruco.ArucoDetector(aruco_dict, detector_params)
-    marker_corners, marker_ids, _ = detector.detectMarkers(gray)
+    # OpenCV >= 4.7 uses ArucoDetector class, older versions use module-level function
+    if hasattr(cv2.aruco, "ArucoDetector"):
+        detector_params = cv2.aruco.DetectorParameters()
+        detector = cv2.aruco.ArucoDetector(aruco_dict, detector_params)
+        marker_corners, marker_ids, _ = detector.detectMarkers(gray)
+    else:
+        detector_params = cv2.aruco.DetectorParameters_create()
+        marker_corners, marker_ids, _ = cv2.aruco.detectMarkers(
+            gray, aruco_dict, parameters=detector_params
+        )
 
     if marker_ids is None or len(marker_ids) < 4:
         print("[WARN] Not enough ArUco markers detected.")

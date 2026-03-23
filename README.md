@@ -1,6 +1,6 @@
-# Hand-Eye Calibration (Eye-in-Hand)
+# Hand-Eye Calibration
 
-脱离 ROS 的机械臂-相机手眼标定工具。通过交互式 CLI 手动输入机械臂末端位姿，使用 ChArUco 标定板 + OpenCV 求解 AX=XB，获得相机到末端（cam2gripper）的变换矩阵。
+脱离 ROS 的机械臂-相机手眼标定工具。支持 **Eye-in-Hand** 和 **Eye-to-Hand** 两种模式。通过交互式 CLI 手动输入机械臂末端位姿，使用 ChArUco 标定板 + OpenCV 求解 AX=XB。
 
 ## 项目结构
 
@@ -25,7 +25,7 @@ calib/
 ## 环境依赖
 
 - Python >= 3.8
-- OpenCV >= 4.7（需要 contrib 模块）
+- OpenCV >= 4.1.1（需要 contrib 模块，已兼容 4.1.1 ~ 4.10+ 新旧 API）
 
 ```bash
 pip install opencv-contrib-python numpy pyyaml scipy
@@ -33,27 +33,48 @@ pip install opencv-contrib-python numpy pyyaml scipy
 
 ## 坐标系与原理
 
-本工具求解 Eye-in-Hand（眼在手上）场景下的 AX=XB 问题：
+### Eye-in-Hand（眼在手上）
+
+相机安装在机械臂末端，标定板固定在外部。求解 `T_cam2gripper`。
 
 ```
-        base (世界/基座坐标系)
+        base (基座坐标系)
          │
-         │  T_gripper2base （机械臂正运动学，用户手动输入）
+         │  T_gripper2base （用户手动输入）
          ▼
        gripper (末端法兰)
          │
-         │  T_cam2gripper  ← 这是要标定的未知量（X）
+         │  T_cam2gripper  ← 要标定的未知量
          ▼
-       camera (相机)
+       camera (相机，装在末端)
          │
-         │  T_target2cam （ChArUco solvePnP 自动计算）
+         │  T_target2cam （自动计算）
          ▼
-       target (标定板)
+       target (标定板，固定不动)
 ```
 
-- **输入 1**：每个位姿下的 `T_gripper2base`（4x4 齐次矩阵），从机械臂示教器/控制器读取
+### Eye-to-Hand（眼在手外）
+
+相机固定在外部，标定板安装在机械臂末端。求解 `T_cam2base`。
+
+```
+        base (基座坐标系)
+         │                    │
+         │ T_gripper2base     │ T_cam2base ← 要标定的未知量
+         │ （用户手动输入）      │
+         ▼                    ▼
+       gripper (末端法兰)    camera (相机，固定不动)
+         │                    │
+         │                    │ T_target2cam （自动计算）
+       target (标定板，        │
+         装在末端)             ▼
+                           target (标定板)
+```
+
+两种模式的共同点：
+- **输入 1**：每个位姿下的 `T_gripper2base`（4x4 齐次矩阵），从机械臂示教器读取
 - **输入 2**：每个位姿下的图像，程序自动检测标定板并计算 `T_target2cam`
-- **输出**：`T_cam2gripper`（相机相对于末端法兰的固定变换）
+- **输出**：Eye-in-Hand → `T_cam2gripper`；Eye-to-Hand → `T_cam2base`
 
 ## 命令一览
 
@@ -61,8 +82,9 @@ pip install opencv-contrib-python numpy pyyaml scipy
 |------|------|
 | `python hand_eye_calib.py board` | 生成可打印的 ChArUco 标定板图片 |
 | `python hand_eye_calib.py intrinsic` | 单独执行相机内参标定 |
-| `python hand_eye_calib.py run` | 完整手眼标定流程（实时相机） |
-| `python hand_eye_calib.py run --no-live` | 完整手眼标定流程（仅从文件加载图片） |
+| `python hand_eye_calib.py run` | Eye-in-Hand 标定（默认） |
+| `python hand_eye_calib.py run --mode eye-to-hand` | Eye-to-Hand 标定 |
+| `python hand_eye_calib.py run --no-live` | 仅从文件加载图片（无实时相机） |
 | `python hand_eye_calib.py run --camera 1` | 指定相机设备号 |
 
 ## 使用流程
@@ -89,8 +111,10 @@ python hand_eye_calib.py board
 ### 2. 运行标定
 
 ```bash
-python hand_eye_calib.py run          # 有实时相机
-python hand_eye_calib.py run --no-live  # 无相机，图片从文件加载
+python hand_eye_calib.py run                          # Eye-in-Hand（默认）
+python hand_eye_calib.py run --mode eye-to-hand       # Eye-to-Hand
+python hand_eye_calib.py run --no-live                # 无相机，图片从文件加载
+python hand_eye_calib.py run --mode eye-to-hand --no-live  # Eye-to-Hand + 文件模式
 ```
 
 程序分两个阶段进行：
@@ -170,8 +194,8 @@ python hand_eye_calib.py run --no-live  # 无相机，图片从文件加载
 
 | 文件 | 内容 |
 |------|------|
-| `hand_eye_result.yaml` | 最终 cam2gripper 变换（矩阵、四元数、平移），各方法误差对比 |
-| `hand_eye_result.npy` | cam2gripper 4x4 矩阵，numpy 格式，方便代码直接加载 |
+| `hand_eye_result.yaml` | 最终变换（矩阵、四元数、平移），各方法误差对比。Eye-in-Hand 为 cam2gripper，Eye-to-Hand 为 cam2base |
+| `hand_eye_result.npy` | 4x4 变换矩阵（numpy 格式），方便代码直接加载 |
 | `calibration_report.txt` | 文本标定报告，所有方法结果汇总 |
 | `intrinsics.yaml` | 相机内参矩阵 + 畸变系数 |
 | `samples/` | 每个样本的图像（PNG）、末端位姿、标定板位姿（numpy） |
@@ -182,20 +206,36 @@ python hand_eye_calib.py run --no-live  # 无相机，图片从文件加载
 import numpy as np
 import yaml
 
-# 加载 4x4 变换矩阵
-T_cam2gripper = np.load("output/hand_eye_result.npy")
+# 加载 4x4 变换矩阵（两种模式通用）
+T = np.load("output/hand_eye_result.npy")
 
-# 或从 YAML 读取完整信息
+# 从 YAML 读取完整信息
 with open("output/hand_eye_result.yaml") as f:
     result = yaml.safe_load(f)
-    T = np.array(result["cam2gripper_matrix"])
-    quat = result["cam2gripper_quaternion_xyzw"]  # [qx, qy, qz, qw]
+
+    if result["calibration_type"] == "eye-in-hand":
+        T = np.array(result["cam2gripper_matrix"])
+        quat = result["cam2gripper_quaternion_xyzw"]
+    else:  # eye-to-hand
+        T = np.array(result["cam2base_matrix"])
+        quat = result["cam2base_quaternion_xyzw"]
 ```
 
 ## 采样技巧
 
+### Eye-in-Hand
+
 - 标定板固定不动，放在工作空间中相机能看到的位置
-- 每次采样移动机械臂到 **不同的位姿**，尽量覆盖多种朝向（旋转变化比平移更重要）
+- 每次采样移动机械臂到不同位姿，让相机从不同角度拍标定板
+
+### Eye-to-Hand
+
+- 相机固定不动（三脚架或固定支架）
+- 标定板安装在机械臂末端，每次采样移动机械臂让标定板出现在不同位置和角度
+
+### 通用建议
+
+- 尽量覆盖多种朝向（旋转变化比平移更重要）
 - 避免所有位姿都在同一平面或同一朝向，否则求解会退化
 - 样本数量建议 **15-20 个**，最少 3 个（但精度较差）
 - 每个位姿下确保标定板完全在画面内，检测到足够多的角点（>= 4）
@@ -207,5 +247,3 @@ with open("output/hand_eye_result.yaml") as f:
 3. 相机内参标定只需做一次，后续标定可复用 `intrinsics.yaml`
 4. 如果更换相机或调整焦距/分辨率，需要重新标定内参
 5. 所有采集数据保存在 `output/samples/`，可用于离线重新标定
-# zile-calib
-# zile-calib

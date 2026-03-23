@@ -41,10 +41,18 @@ os.makedirs(SAMPLES_DIR, exist_ok=True)
 def get_charuco_board():
     """Create and return the ChArUco board object."""
     aruco_dict = cv2.aruco.getPredefinedDictionary(CHARUCO_DICT_TYPE)
-    board = cv2.aruco.CharucoBoard(
-        (CHARUCO_SQUARES_X, CHARUCO_SQUARES_Y),
-        CHARUCO_SQUARE_LENGTH,
-        CHARUCO_MARKER_LENGTH,
-        aruco_dict,
-    )
+    # OpenCV >= 4.7 uses CharucoBoard(...), older versions use CharucoBoard_create(...)
+    if hasattr(cv2.aruco, "CharucoBoard_create"):
+        board = cv2.aruco.CharucoBoard_create(
+            CHARUCO_SQUARES_X, CHARUCO_SQUARES_Y,
+            CHARUCO_SQUARE_LENGTH, CHARUCO_MARKER_LENGTH,
+            aruco_dict,
+        )
+    else:
+        board = cv2.aruco.CharucoBoard(
+            (CHARUCO_SQUARES_X, CHARUCO_SQUARES_Y),
+            CHARUCO_SQUARE_LENGTH,
+            CHARUCO_MARKER_LENGTH,
+            aruco_dict,
+        )
     return board, aruco_dict

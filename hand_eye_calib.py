@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Hand-Eye Calibration (Eye-in-Hand) - Interactive CLI Tool.
+"""Hand-Eye Calibration - Interactive CLI Tool.
 
 Usage:
-    python hand_eye_calib.py board          Generate printable ChArUco board
-    python hand_eye_calib.py intrinsic      Run camera intrinsic calibration
-    python hand_eye_calib.py run            Full hand-eye calibration session
-    python hand_eye_calib.py run --no-live  File-only mode (no live camera)
+    python hand_eye_calib.py board                          Generate printable ChArUco board
+    python hand_eye_calib.py intrinsic                      Run camera intrinsic calibration
+    python hand_eye_calib.py run                            Eye-in-hand calibration (default)
+    python hand_eye_calib.py run --mode eye-to-hand         Eye-to-hand calibration
+    python hand_eye_calib.py run --no-live                  File-only mode (no live camera)
 """
 
 import argparse
@@ -167,7 +168,11 @@ def collect_one_sample(camera, camera_matrix, dist_coeffs, no_live=False):
     # Draw board pose axes if possible
     rvec, tvec = estimate_board_pose(image, camera_matrix, dist_coeffs)
     if rvec is not None:
-        cv2.drawFrameAxes(vis, camera_matrix, dist_coeffs, rvec, tvec, 0.03)
+        # OpenCV >= 4.1.1 uses drawFrameAxes(), older versions use aruco.drawAxis()
+        if hasattr(cv2, "drawFrameAxes"):
+            cv2.drawFrameAxes(vis, camera_matrix, dist_coeffs, rvec, tvec, 0.03)
+        else:
+            cv2.aruco.drawAxis(vis, camera_matrix, dist_coeffs, rvec, tvec, 0.03)
 
     if not show_image_with_confirm(vis, f"Sample - {len(ids)} corners detected, accept?"):
         print("  [INFO] Image rejected.")
@@ -204,18 +209,20 @@ def collect_one_sample(camera, camera_matrix, dist_coeffs, no_live=False):
     return sample
 
 
-def run_calibration(samples):
+def run_calibration(samples, eye_to_hand=False):
     """Run hand-eye solver on collected samples and output results."""
     n = len(samples)
-    print(f"\n[INFO] Running hand-eye calibration with {n} samples...")
+    mode_str = "eye-to-hand" if eye_to_hand else "eye-in-hand"
+    print(f"\n[INFO] Running hand-eye calibration ({mode_str}) with {n} samples...")
 
     R_g2b_list = [s["R_gripper2base"] for s in samples]
     t_g2b_list = [s["t_gripper2base"] for s in samples]
     R_t2c_list = [s["R_target2cam"] for s in samples]
     t_t2c_list = [s["t_target2cam"] for s in samples]
 
-    results = solve_hand_eye(R_g2b_list, t_g2b_list, R_t2c_list, t_t2c_list)
-    print_results(results)
+    results = solve_hand_eye(R_g2b_list, t_g2b_list, R_t2c_list, t_t2c_list,
+                             eye_to_hand=eye_to_hand)
+    print_results(results, eye_to_hand=eye_to_hand)
 
     best_name, best_R, best_t, best_error = pick_best_result(results)
     if best_name is None:
@@ -227,13 +234,16 @@ def run_calibration(samples):
     T_best[:3, :3] = best_R
     T_best[:3, 3:4] = best_t
 
-    print(f"\n  Best result ({best_name}):")
+    transform_label = "cam2base" if eye_to_hand else "cam2gripper"
+    print(f"\n  Best result ({best_name}, {transform_label}):")
     print(matrix_to_pose_string(T_best))
 
     # Save results
-    save_hand_eye_result(best_R, best_t, best_name, best_error, results)
+    save_hand_eye_result(best_R, best_t, best_name, best_error, results,
+                         eye_to_hand=eye_to_hand)
     save_samples(samples, SAMPLES_DIR)
-    report = generate_report(best_name, best_R, best_t, best_error, results, n)
+    report = generate_report(best_name, best_R, best_t, best_error, results, n,
+                             eye_to_hand=eye_to_hand)
     print(f"\n{report}")
 
 
@@ -246,8 +256,14 @@ def cmd_intrinsic(args):
 
 def cmd_run(args):
     """Subcommand: full hand-eye calibration session."""
+    eye_to_hand = (args.mode == "eye-to-hand")
+    if eye_to_hand:
+        mode_title = "Eye-to-Hand (camera fixed, board on gripper)"
+    else:
+        mode_title = "Eye-in-Hand (camera on gripper, board fixed)"
+
     print("\n" + "=" * 60)
-    print("  Hand-Eye Calibration (Eye-in-Hand)")
+    print(f"  Hand-Eye Calibration ({mode_title})")
     print("=" * 60)
 
     # Step 1: Ensure intrinsics
@@ -280,7 +296,10 @@ def cmd_run(args):
 
         if cmd == "a":
             print(f"\n  --- Collecting sample #{len(samples) + 1} ---")
-            print("  Move the robot to a NEW pose, keep the ChArUco board visible.")
+            if eye_to_hand:
+                print("  Move the robot (board on gripper) to a NEW pose, keep it visible to the fixed camera.")
+            else:
+                print("  Move the robot to a NEW pose, keep the ChArUco board visible.")
             sample = collect_one_sample(camera, cam_mtx, dist, no_live)
             if sample is not None:
                 samples.append(sample)
@@ -316,7 +335,7 @@ def cmd_run(args):
                 go = input("  Proceed anyway? (Y/n): ").strip().lower()
                 if go == "n":
                     continue
-            run_calibration(samples)
+            run_calibration(samples, eye_to_hand=eye_to_hand)
 
         elif cmd == "s":
             if not samples:
@@ -341,7 +360,7 @@ def cmd_run(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="Hand-Eye Calibration (Eye-in-Hand) - Interactive CLI"
+        description="Hand-Eye Calibration - Interactive CLI (Eye-in-Hand / Eye-to-Hand)"
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -356,6 +375,8 @@ def build_parser():
     p_run = sub.add_parser("run", help="Full hand-eye calibration session")
     p_run.add_argument("--camera", type=int, default=CAMERA_INDEX, help="Camera index")
     p_run.add_argument("--no-live", action="store_true", help="Disable live camera, file-only mode")
+    p_run.add_argument("--mode", choices=["eye-in-hand", "eye-to-hand"], default="eye-in-hand",
+                       help="Calibration mode (default: eye-in-hand)")
 
     return parser
 

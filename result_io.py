@@ -24,41 +24,43 @@ def matrix_to_pose_string(T):
     return "\n".join(lines)
 
 
-def save_hand_eye_result(R_cam2gripper, t_cam2gripper, method_name, error,
-                         all_results=None, path=None):
+def save_hand_eye_result(R_result, t_result, method_name, error,
+                         all_results=None, path=None, eye_to_hand=False):
     """Save hand-eye calibration result to YAML and numpy files.
 
     Args:
-        R_cam2gripper: 3x3 rotation matrix.
-        t_cam2gripper: 3x1 translation vector.
+        R_result: 3x3 rotation matrix.
+        t_result: 3x1 translation vector.
         method_name: Name of the method used.
         error: Consistency error metric.
         all_results: Optional dict of all method results.
         path: Output YAML path.
+        eye_to_hand: If True, result is cam2base; otherwise cam2gripper.
     """
     path = path or HAND_EYE_RESULT_PATH
 
     T = np.eye(4)
-    T[:3, :3] = R_cam2gripper
-    T[:3, 3:4] = t_cam2gripper
+    T[:3, :3] = R_result
+    T[:3, 3:4] = t_result
 
-    quat = Rotation.from_matrix(R_cam2gripper).as_quat().tolist()
+    quat = Rotation.from_matrix(R_result).as_quat().tolist()
+
+    prefix = "cam2base" if eye_to_hand else "cam2gripper"
+    calib_type = "eye-to-hand" if eye_to_hand else "eye-in-hand"
 
     data = {
+        "calibration_type": calib_type,
         "method": method_name,
         "error": float(error),
-        "cam2gripper_matrix": T.tolist(),
-        "cam2gripper_translation": t_cam2gripper.ravel().tolist(),
-        "cam2gripper_quaternion_xyzw": quat,
+        f"{prefix}_matrix": T.tolist(),
+        f"{prefix}_translation": t_result.ravel().tolist(),
+        f"{prefix}_quaternion_xyzw": quat,
     }
 
     if all_results:
         comparison = {}
         for name, (R, t, err) in all_results.items():
             if R is not None:
-                T_m = np.eye(4)
-                T_m[:3, :3] = R
-                T_m[:3, 3:4] = t
                 comparison[name] = {
                     "error": float(err),
                     "translation": t.ravel().tolist(),
@@ -119,7 +121,8 @@ def save_samples(samples, directory):
     print(f"[INFO] {len(samples)} samples saved to: {directory}")
 
 
-def generate_report(best_name, best_R, best_t, best_error, all_results, num_samples):
+def generate_report(best_name, best_R, best_t, best_error, all_results, num_samples,
+                    eye_to_hand=False):
     """Generate a text calibration report.
 
     Returns:
@@ -129,15 +132,22 @@ def generate_report(best_name, best_R, best_t, best_error, all_results, num_samp
     T[:3, :3] = best_R
     T[:3, 3:4] = best_t
 
+    if eye_to_hand:
+        calib_type = "Eye-to-Hand (camera fixed externally)"
+        transform_label = "cam2base"
+    else:
+        calib_type = "Eye-in-Hand (camera on end-effector)"
+        transform_label = "cam2gripper"
+
     lines = [
         "=" * 70,
         "  HAND-EYE CALIBRATION REPORT",
-        "  Type: Eye-in-Hand (camera on end-effector)",
+        f"  Type: {calib_type}",
         "=" * 70,
         f"  Samples used: {num_samples}",
         f"  Best method : {best_name} (error={best_error:.4f})",
         "",
-        "  cam2gripper transform:",
+        f"  {transform_label} transform:",
         matrix_to_pose_string(T),
         "",
         "  4x4 Matrix:",
